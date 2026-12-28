@@ -2,10 +2,10 @@ package com.example.engine
 
 import android.content.Context
 import android.content.Intent
+import android.app.PendingIntent
 import android.os.Build
 import com.example.data.local.BuildTypeOption
 import com.example.data.local.BuilderPreferences
-import org.json.JSONObject
 import java.io.File
 
 data class SigningInput(
@@ -22,16 +22,6 @@ data class TermuxDispatchResult(
     val message: String
 )
 
-data class TermuxStatusHeartbeat(
-    val jobId: Long,
-    val state: String, // RUNNING, SUCCEEDED, FAILED, CANCELLED
-    val progress: Int,
-    val stage: String,
-    val outputApkPath: String?,
-    val errorSummary: String?,
-    val updatedAt: Long
-)
-
 class TermuxBridge(private val context: Context) {
 
     companion object {
@@ -43,6 +33,18 @@ class TermuxBridge(private val context: Context) {
         const val EXTRA_WORKDIR = "com.termux.RUN_COMMAND_WORKDIR"
         const val EXTRA_BACKGROUND = "com.termux.RUN_COMMAND_BACKGROUND"
         const val EXTRA_SESSION_ACTION = "com.termux.RUN_COMMAND_SESSION_ACTION"
+        const val EXTRA_STDIN = "com.termux.RUN_COMMAND_STDIN"
+        const val EXTRA_PENDING_INTENT = "com.termux.RUN_COMMAND_PENDING_INTENT"
+        const val EXTRA_RESULT_DIRECTORY = "com.termux.RUN_COMMAND_RESULT_DIRECTORY"
+        const val EXTRA_RESULT_FILES_SUFFIX = "com.termux.RUN_COMMAND_RESULT_FILES_SUFFIX"
+        const val EXTRA_RESULT_BUNDLE = "result"
+        const val RESULT_STDOUT = "stdout"
+        const val RESULT_STDERR = "stderr"
+        const val RESULT_EXIT_CODE = "exitCode"
+        const val RESULT_ERROR = "err"
+        const val RESULT_ERROR_MESSAGE = "errmsg"
+        const val RESULT_STDOUT_LENGTH = "stdout_original_length"
+        const val RESULT_STDERR_LENGTH = "stderr_original_length"
     }
 
     /**
@@ -63,20 +65,15 @@ class TermuxBridge(private val context: Context) {
             # आवश्यक अनुमानित स्टोरेज: ~3.5 GB से 5 GB (JDK 17 + SDK + Cache)
             # =============================================================
 
-            echo "[1/5] Termux packages अपडेट और JDK 17 + Gradle जाँच..."
-            pkg update -y
-            pkg install -y openjdk-17 gradle unzip wget aapt2 git
+            echo "[1/4] Termux external command अनुमति की जाँच करें:"
+            echo "  Termux खोलें > ~/.termux/termux.properties में allow-external-apps=true सेट करें"
+            echo "  फिर Termux में termux-reload-settings चलाएं। यह script आपकी config नहीं बदलेगी।"
+            echo "  Package install या बड़ा download जानबूझकर स्वचालित नहीं है।"
 
-            echo "[2/5] ~/.termux/termux.properties में external apps अनुमति सक्षम करना..."
-            mkdir -p "${'$'}HOME/.termux"
-            if ! grep -q "allow-external-apps=true" "${'$'}HOME/.termux/termux.properties" 2>/dev/null; then
-              echo "allow-external-apps=true" >> "${'$'}HOME/.termux/termux.properties"
-            fi
-
-            echo "[3/5] Android SDK एवं Offline Cache फोल्डर तैयार करना..."
+            echo "[2/4] Android SDK एवं Offline Cache फोल्डर तैयार करना..."
             mkdir -p "$sdkPath/cmdline-tools" "$gradleHome" "$m2Path"
 
-            echo "[4/5] Environment Variables (~/.bashrc) कॉन्फ़िगर करना..."
+            echo "[3/4] Environment Variables (~/.bashrc) कॉन्फ़िगर करना..."
             cat <<'EOF' >> "${'$'}HOME/.bashrc"
             export JAVA_HOME=/data/data/com.termux/files/usr/lib/jvm/java-17-openjdk
             export ANDROID_HOME=$sdkPath
@@ -85,12 +82,13 @@ class TermuxBridge(private val context: Context) {
             export PATH="${'$'}JAVA_HOME/bin:${'$'}ANDROID_HOME/cmdline-tools/latest/bin:${'$'}ANDROID_HOME/platform-tools:${'$'}PATH"
             EOF
 
-            echo "[5/5] महत्वपूर्ण निर्देश:"
+            echo "[4/4] महत्वपूर्ण निर्देश:"
             echo "  1. Google की आधिकारिक commandlinetools-linux ZIP डाउनलोड कर $sdkPath/cmdline-tools/latest में रखें।"
-            echo "  2. sdkmanager से आवश्यक platforms;android-35 और build-tools;35.0.0 इंस्टॉल करें।"
+            echo "  2. आपके प्रोजेक्ट के compileSdk के समान platforms;android-N और matching build-tools रखें।"
             echo "  3. ARM64 डिवाइस पर AGP के लिए Termux के aapt2 (/data/data/com.termux/files/usr/bin/aapt2) का उपयोग करें।"
             echo "  4. प्रोजेक्ट को एक बार online चलाकर dependencies को $gradleHome में cache करें, फिर offline builds चलाएं।"
-            echo "  5. Termux को बंद करके दोबारा खोलें ताकि allow-external-apps=true लागू हो।"
+            echo "  5. Shared project folder पढ़ने के लिए Termux में termux-setup-storage चलाएं।"
+            echo "  6. Termux में termux-reload-settings चलाएं या Termux को दोबारा खोलें।"
             echo "Setup गाइड पूर्ण!"
         """.trimIndent()
     }
@@ -115,9 +113,9 @@ class TermuxBridge(private val context: Context) {
         if (lowRamProfile) {
             args.add("--no-daemon")
             args.add("--max-workers=${prefs.maxWorkers.coerceIn(1, 2)}")
-            args.add("-Dorg.gradle.jvmargs=-Xmx${prefs.maxHeapMb.coerceIn(768, 2048)}m -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8")
+            args.add("-Dorg.gradle.jvmargs=-Xmx${prefs.maxHeapMb.coerceIn(768, 2048)}m")
         } else {
-            args.add("-Dorg.gradle.jvmargs=-Xmx${prefs.maxHeapMb.coerceIn(1024, 3072)}m -Dfile.encoding=UTF-8")
+            args.add("-Dorg.gradle.jvmargs=-Xmx${prefs.maxHeapMb.coerceIn(1024, 3072)}m")
         }
         args.add("-Pandroid.aapt2FromMavenOverride=/data/data/com.termux/files/usr/bin/aapt2")
         args.add("--stacktrace")
@@ -127,6 +125,7 @@ class TermuxBridge(private val context: Context) {
     fun generateBuildScript(
         jobId: Long,
         projectDirPath: String,
+        compileSdk: String?,
         prefs: BuilderPreferences,
         buildType: BuildTypeOption,
         flavor: String,
@@ -140,16 +139,19 @@ class TermuxBridge(private val context: Context) {
         val safeProject = sanitizeShellPath(projectDirPath)
         val task = buildGradleTask(buildType, flavor)
         val gradleCmd = buildGradleCommandLine(prefs, buildType, flavor, offlineMode, lowRamProfile)
-
-        val signingBlock = if (buildType == BuildTypeOption.RELEASE && signing != null) {
-            // Pass signing flags securely as temporary shell variables, never stored permanently.
+        val dependencyPreflight = if (offlineMode) {
             """
-            # Release Signing (Provided at runtime — do NOT save passwords in scripts)
-            # कृपया keystore पाथ एवं alias जाँच लें: ${sanitizeShellPath(signing.keystorePathOrUri)}
-            SIGNING_ARGS="-Pandroid.injected.signing.store.file=${shellQuote(signing.keystorePathOrUri)} -Pandroid.injected.signing.key.alias=${shellQuote(signing.alias)}"
+            [ -d "${'$'}GRADLE_USER_HOME/caches/modules-2/files-2.1" ] && [ -n "${'$'}(find "${'$'}GRADLE_USER_HOME/caches/modules-2/files-2.1" -mindepth 1 -maxdepth 1 -type d -print -quit)" ] || fail "Local Gradle dependency cache खाली है; offline build से पहले cache तैयार करें"
+            if ! gradle --offline --no-daemon --max-workers=1 dependencies >/dev/null; then
+              fail "Offline dependencies उपलब्ध नहीं हैं या Gradle project configuration विफल है"
+            fi
             """.trimIndent()
         } else {
-            "SIGNING_ARGS=\"\""
+            """
+            if ! gradle --no-daemon --max-workers=1 dependencies >/dev/null; then
+              fail "Gradle dependencies resolve नहीं हो सकीं"
+            fi
+            """.trimIndent()
         }
 
         return """
@@ -163,33 +165,38 @@ class TermuxBridge(private val context: Context) {
             export PATH="${'$'}JAVA_HOME/bin:${'$'}PATH"
 
             PROJECT_DIR=${shellQuote(safeProject)}
-            LOG_FILE="${'$'}HOME/vijender_build_${jobId}.log"
-            STATUS_FILE="${'$'}HOME/vijender_status_${jobId}.json"
-
-            write_status() {
-              cat <<EOF > "${'$'}STATUS_FILE"
-            {"jobId":$jobId,"state":"${'$'}1","progress":${'$'}2,"stage":"${'$'}3","outputApkPath":"${'$'}{4:-}","errorSummary":"${'$'}{5:-}","updatedAt":${'$'}(date +%s)000}
-            EOF
+            COMPILE_SDK=${shellQuote(compileSdk.orEmpty())}
+            fail() {
+              echo "VJ_BUILD_ERROR: $1" >&2
+              exit "${'$'}{2:-1}"
             }
 
-            if [ ! -d "${'$'}PROJECT_DIR" ]; then
-              write_status "FAILED" 0 "Project folder नहीं मिला" "" "Project directory missing: ${'$'}PROJECT_DIR"
-              exit 2
-            fi
-
+            [ -d "${'$'}PROJECT_DIR" ] || fail "staged project folder नहीं मिला"
             cd "${'$'}PROJECT_DIR"
-            write_status "RUNNING" 45 "Gradle $task चल रहा है..."
+            [ -x "${'$'}JAVA_HOME/bin/java" ] || fail "JDK 17 नहीं मिला: ${'$'}JAVA_HOME"
+            [ -d "${'$'}ANDROID_HOME" ] || fail "Android SDK path उपलब्ध नहीं: ${'$'}ANDROID_HOME"
+            [ -d "${'$'}ANDROID_HOME/platforms/android-${'$'}COMPILE_SDK" ] || fail "SDK platform android-${'$'}COMPILE_SDK उपलब्ध नहीं; offline mode में SDK डाउनलोड नहीं होगा"
+            [ -d "${'$'}ANDROID_HOME/build-tools" ] && [ -n "${'$'}(find "${'$'}ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -print -quit)" ] || fail "Android SDK Build Tools उपलब्ध नहीं"
+            command -v gradle >/dev/null 2>&1 || fail "Termux में Gradle इंस्टॉल नहीं है"
+            command -v unzip >/dev/null 2>&1 || fail "Termux में unzip इंस्टॉल नहीं है"
+            command -v aapt2 >/dev/null 2>&1 || fail "Termux में aapt2 उपलब्ध नहीं; offline mode में इसे डाउनलोड नहीं किया जाएगा"
 
-            $signingBlock
+            echo "VJ_BUILD_STAGE: offline dependency and SDK preflight"
+            $dependencyPreflight
 
-            if $gradleCmd ${'$'}SIGNING_ARGS 2>&1 | tee "${'$'}LOG_FILE"; then
-              APK_PATH=$(find . -path "*/outputs/apk/*" -name "*.apk" | head -n 1 || true)
-              write_status "SUCCEEDED" 100 "Build सफल रहा!" "${'$'}APK_PATH" ""
-              echo "APK: ${'$'}APK_PATH"
-            else
-              write_status "FAILED" 100 "Gradle build विफल" "" "Log देखें: ${'$'}LOG_FILE"
-              exit 1
+            echo "VJ_BUILD_STAGE: Gradle $task"
+            if ! $gradleCmd; then
+              fail "Gradle task विफल हुआ"
             fi
+
+            APK_PATH=$(find "${'$'}PROJECT_DIR" -type f -path "*/build/outputs/apk/*" -name "*.apk" -print -quit)
+            [ -n "${'$'}APK_PATH" ] || fail "Gradle पूरा हुआ लेकिन APK file नहीं मिली"
+            [ -s "${'$'}APK_PATH" ] || fail "बनी हुई APK खाली है"
+            unzip -t "${'$'}APK_PATH" >/dev/null || fail "APK ZIP integrity जाँच विफल"
+            unzip -Z1 "${'$'}APK_PATH" | grep -Fx "AndroidManifest.xml" >/dev/null || fail "APK में AndroidManifest.xml नहीं मिली"
+            echo "VJ_APK_PATH=${'$'}APK_PATH"
+            echo "VJ_APK_SIZE=$(wc -c < "${'$'}APK_PATH" | tr -d ' ')"
+            echo "VJ_BUILD_STATUS=SUCCEEDED"
         """.trimIndent()
     }
 
@@ -202,18 +209,21 @@ class TermuxBridge(private val context: Context) {
 
     fun dispatchToTermux(
         jobId: Long,
-        projectDirPath: String,
         prefs: BuilderPreferences,
         buildType: BuildTypeOption,
         flavor: String,
         offlineMode: Boolean,
         lowRamProfile: Boolean,
-        signing: SigningInput?
+        signing: SigningInput?,
+        stagedProjectPath: String,
+        compileSdk: String?,
+        resultPendingIntent: PendingIntent
     ): TermuxDispatchResult {
         val cmdLine = buildGradleCommandLine(prefs, buildType, flavor, offlineMode, lowRamProfile)
         val scriptContent = generateBuildScript(
             jobId = jobId,
-            projectDirPath = projectDirPath,
+            projectDirPath = stagedProjectPath,
+            compileSdk = compileSdk,
             prefs = prefs,
             buildType = buildType,
             flavor = flavor,
@@ -221,60 +231,109 @@ class TermuxBridge(private val context: Context) {
             lowRamProfile = lowRamProfile,
             signing = signing
         )
-        val scriptFile = writeScriptToAppFiles(jobId, scriptContent)
 
-        val intent = Intent(ACTION_RUN_COMMAND).apply {
-            setClassName(TERMUX_PACKAGE, TERMUX_SERVICE_CLASS)
-            putExtra(EXTRA_COMMAND_PATH, "/data/data/com.termux/files/usr/bin/bash")
-            putExtra(EXTRA_ARGUMENTS, arrayOf("-lc", "cd ${shellQuote(sanitizeShellPath(prefs.termuxHomePath))} && echo 'Vijender APK Builder job #$jobId ready' && echo 'Project: ${sanitizeShellPath(projectDirPath)}' && echo 'Run your exported script: bash ${shellQuote(scriptFile.name)}'"))
-            putExtra(EXTRA_WORKDIR, sanitizeShellPath(prefs.termuxHomePath))
-            putExtra(EXTRA_BACKGROUND, false)
-            putExtra(EXTRA_SESSION_ACTION, "0")
-        }
-
+        val intent = createRunCommandIntent(
+            script = scriptContent,
+            workingDirectory = stagedProjectPath,
+            resultDirectory = File(stagedProjectPath).parent ?: stagedProjectPath,
+            resultFilesSuffix = "_$jobId",
+            resultPendingIntent = resultPendingIntent
+        )
         return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            context.startService(intent)
             TermuxDispatchResult(
                 dispatched = true,
                 commandPreview = cmdLine,
-                scriptPath = scriptFile.absolutePath,
-                message = "Termux Build Engine को कमांड भेजी गई। Termux विंडो में प्रगति देखें।"
+                scriptPath = null,
+                message = "Termux में build execute हो रहा है; वास्तविक exit code और APK verification का इंतज़ार है।"
             )
         } catch (se: SecurityException) {
             TermuxDispatchResult(
                 dispatched = false,
                 commandPreview = cmdLine,
-                scriptPath = scriptFile.absolutePath,
-                message = "Termux RUN_COMMAND अनुमति अस्वीकृत या termux.properties में allow-external-apps=true सक्षम नहीं है। स्क्रिप्ट एक्सपोर्ट करके Termux में सीधे चलाएं।"
+                scriptPath = null,
+                message = "Termux RUN_COMMAND अनुमति या allow-external-apps=true सेटिंग उपलब्ध नहीं है। Setup निर्देश खोलें।"
             )
         } catch (e: Exception) {
             TermuxDispatchResult(
                 dispatched = false,
                 commandPreview = cmdLine,
-                scriptPath = scriptFile.absolutePath,
-                message = "Termux लॉन्च नहीं हो सका (${e.javaClass.simpleName}): Android 15 background restriction के कारण स्क्रिप्ट कॉपी या एक्सपोर्ट कर Termux में चलाएं।"
+                scriptPath = null,
+                message = "Termux command शुरू नहीं हुआ (${e.javaClass.simpleName}): ${e.message ?: "अनुमति और Termux setup जाँचें"}"
             )
         }
     }
 
-    fun parseHeartbeatJson(rawJson: String): TermuxStatusHeartbeat? {
-        return try {
-            val obj = JSONObject(rawJson)
-            TermuxStatusHeartbeat(
-                jobId = obj.getLong("jobId"),
-                state = obj.optString("state", "RUNNING"),
-                progress = obj.optInt("progress", 0).coerceIn(0, 100),
-                stage = obj.optString("stage", ""),
-                outputApkPath = obj.optString("outputApkPath").takeIf { it.isNotBlank() },
-                errorSummary = obj.optString("errorSummary").takeIf { it.isNotBlank() },
-                updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
+    internal fun createRunCommandIntent(
+        script: String,
+        workingDirectory: String,
+        resultDirectory: String,
+        resultFilesSuffix: String,
+        resultPendingIntent: PendingIntent
+    ): Intent = Intent(ACTION_RUN_COMMAND).apply {
+        setClassName(TERMUX_PACKAGE, TERMUX_SERVICE_CLASS)
+        putExtra(EXTRA_COMMAND_PATH, "/data/data/com.termux/files/usr/bin/bash")
+        putExtra(EXTRA_ARGUMENTS, arrayOf("-s"))
+        putExtra(EXTRA_STDIN, script)
+        putExtra(EXTRA_WORKDIR, workingDirectory)
+        putExtra(EXTRA_BACKGROUND, true)
+        putExtra(EXTRA_PENDING_INTENT, resultPendingIntent)
+        putExtra(EXTRA_RESULT_DIRECTORY, resultDirectory)
+        putExtra(EXTRA_RESULT_FILES_SUFFIX, resultFilesSuffix)
+    }
+
+    fun createSetupCheckPendingIntent(context: Context, requestCode: Int): PendingIntent {
+        val callback = Intent(context, TermuxResultReceiver::class.java).apply {
+            action = TermuxResultReceiver.ACTION_SETUP_CHECK
+            data = android.net.Uri.parse("vijender://termux-setup/$requestCode")
+        }
+
+        return PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            callback,
+            PendingIntent.FLAG_ONE_SHOT or (
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
             )
-        } catch (_: Exception) {
-            null
+        )
+    }
+
+    fun createBuildResultPendingIntent(context: Context, jobId: Long): PendingIntent {
+        val callback = Intent(context, TermuxResultReceiver::class.java).apply {
+            action = TermuxResultReceiver.ACTION_BUILD_RESULT
+            data = android.net.Uri.parse("vijender://build-result/$jobId")
+            putExtra(TermuxResultReceiver.EXTRA_JOB_ID, jobId)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            jobId.toInt(),
+            callback,
+            PendingIntent.FLAG_ONE_SHOT or (
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+            )
+        )
+    }
+
+    fun dispatchSetupCheck(pendingIntent: PendingIntent): TermuxDispatchResult {
+        val command = "if grep -Eq '^[[:space:]]*allow-external-apps[[:space:]]*=[[:space:]]*true[[:space:]]*$' \"\$HOME/.termux/termux.properties\" 2>/dev/null; then echo VJ_ALLOW_EXTERNAL_APPS=true; else echo VJ_ALLOW_EXTERNAL_APPS=false; exit 1; fi"
+        val intent = Intent(ACTION_RUN_COMMAND).apply {
+            setClassName(TERMUX_PACKAGE, TERMUX_SERVICE_CLASS)
+            putExtra(EXTRA_COMMAND_PATH, "/data/data/com.termux/files/usr/bin/bash")
+            putExtra(EXTRA_ARGUMENTS, arrayOf("-lc", command))
+            putExtra(EXTRA_WORKDIR, "/data/data/com.termux/files/home")
+            putExtra(EXTRA_BACKGROUND, true)
+            putExtra(EXTRA_PENDING_INTENT, pendingIntent)
+        }
+        return try {
+            context.startService(intent)
+            TermuxDispatchResult(true, "Termux external-app setup check", null, "Termux setup जाँची जा रही है।")
+        } catch (e: Exception) {
+            TermuxDispatchResult(
+                false,
+                "Termux external-app setup check",
+                null,
+                "Termux command नहीं चला। ~/.termux/termux.properties में allow-external-apps=true सेट करें, फिर Termux reload करें। (${e.message ?: e.javaClass.simpleName})"
+            )
         }
     }
 

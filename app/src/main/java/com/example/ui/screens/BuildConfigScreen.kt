@@ -83,6 +83,7 @@ fun BuildConfigScreen(
 ) {
     val selected = state.selectedProject
     val hasActiveBuild = state.activeJob != null
+    val canCancelBuild = state.activeJob?.status in setOf("QUEUED", "PREPARING", "EXTRACTING", "VALIDATING")
 
     LazyColumn(
         modifier = Modifier
@@ -132,10 +133,19 @@ fun BuildConfigScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("एक समय में केवल 1 Build अनुमत है", style = MaterialTheme.typography.titleSmall)
-                            Text("4 GB RAM सुरक्षा के लिए सक्रिय Build #${state.activeJob?.id} पूरा होने दें या रद्द करें।", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                if (canCancelBuild) {
+                                    "सक्रिय WorkManager job को पूरा होने दें या रोकें।"
+                                } else {
+                                    "Termux build चल रहा है। WorkManager cancellation से Gradle command नहीं रुकती।"
+                                },
+                                style = MaterialTheme.typography.bodySmall
+                            )
                         }
-                        OutlinedButton(onClick = onCancelBuild) {
-                            Text("रद्द करें")
+                        if (canCancelBuild) {
+                            OutlinedButton(onClick = onCancelBuild) {
+                                Text("रद्द करें")
+                            }
                         }
                     }
                 }
@@ -413,7 +423,7 @@ fun BuildConfigScreen(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(stringResource(R.string.action_start_build))
                 }
-                if (hasActiveBuild) {
+                if (canCancelBuild) {
                     OutlinedButton(
                         onClick = onCancelBuild,
                         modifier = Modifier

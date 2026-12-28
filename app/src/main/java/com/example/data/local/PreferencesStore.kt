@@ -24,6 +24,7 @@ data class BuilderPreferences(
     val gradleHomePath: String = "/data/data/com.termux/files/home/.gradle",
     val localMavenRepoPath: String = "/data/data/com.termux/files/home/offline-m2",
     val sharedWorkspaceUri: String = "",
+    val termuxExternalAppsStatus: String? = null,
     val minFreeSpaceMb: Int = 1536,
     val offlineModeDefault: Boolean = true,
     val lowRamModeDefault: Boolean = true,
@@ -46,6 +47,7 @@ class PreferencesStore(private val context: Context) {
         val GRADLE_HOME = stringPreferencesKey("gradle_home")
         val LOCAL_M2 = stringPreferencesKey("local_m2")
         val SHARED_WORKSPACE_URI = stringPreferencesKey("shared_workspace_uri")
+        val TERMUX_EXTERNAL_APPS_STATUS = stringPreferencesKey("termux_external_apps_status")
         val MIN_FREE_SPACE_MB = intPreferencesKey("min_free_space_mb")
         val OFFLINE_MODE_DEFAULT = booleanPreferencesKey("offline_mode_default")
         val LOW_RAM_MODE_DEFAULT = booleanPreferencesKey("low_ram_mode_default")
@@ -67,6 +69,7 @@ class PreferencesStore(private val context: Context) {
             gradleHomePath = prefs[Keys.GRADLE_HOME] ?: "/data/data/com.termux/files/home/.gradle",
             localMavenRepoPath = prefs[Keys.LOCAL_M2] ?: "/data/data/com.termux/files/home/offline-m2",
             sharedWorkspaceUri = prefs[Keys.SHARED_WORKSPACE_URI] ?: "",
+            termuxExternalAppsStatus = prefs[Keys.TERMUX_EXTERNAL_APPS_STATUS],
             minFreeSpaceMb = prefs[Keys.MIN_FREE_SPACE_MB] ?: 1536,
             offlineModeDefault = prefs[Keys.OFFLINE_MODE_DEFAULT] ?: true,
             lowRamModeDefault = prefs[Keys.LOW_RAM_MODE_DEFAULT] ?: true,
@@ -90,6 +93,7 @@ class PreferencesStore(private val context: Context) {
                 gradleHomePath = prefs[Keys.GRADLE_HOME] ?: "/data/data/com.termux/files/home/.gradle",
                 localMavenRepoPath = prefs[Keys.LOCAL_M2] ?: "/data/data/com.termux/files/home/offline-m2",
                 sharedWorkspaceUri = prefs[Keys.SHARED_WORKSPACE_URI] ?: "",
+                termuxExternalAppsStatus = prefs[Keys.TERMUX_EXTERNAL_APPS_STATUS],
                 minFreeSpaceMb = prefs[Keys.MIN_FREE_SPACE_MB] ?: 1536,
                 offlineModeDefault = prefs[Keys.OFFLINE_MODE_DEFAULT] ?: true,
                 lowRamModeDefault = prefs[Keys.LOW_RAM_MODE_DEFAULT] ?: true,
@@ -109,6 +113,9 @@ class PreferencesStore(private val context: Context) {
             prefs[Keys.GRADLE_HOME] = updated.gradleHomePath
             prefs[Keys.LOCAL_M2] = updated.localMavenRepoPath
             prefs[Keys.SHARED_WORKSPACE_URI] = updated.sharedWorkspaceUri
+            updated.termuxExternalAppsStatus?.let {
+                prefs[Keys.TERMUX_EXTERNAL_APPS_STATUS] = it
+            } ?: prefs.remove(Keys.TERMUX_EXTERNAL_APPS_STATUS)
             prefs[Keys.MIN_FREE_SPACE_MB] = updated.minFreeSpaceMb
             prefs[Keys.OFFLINE_MODE_DEFAULT] = updated.offlineModeDefault
             prefs[Keys.LOW_RAM_MODE_DEFAULT] = updated.lowRamModeDefault

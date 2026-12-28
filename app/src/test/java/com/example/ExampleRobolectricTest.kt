@@ -8,7 +8,6 @@ import com.example.engine.StorageCleaner
 import com.example.engine.TermuxBridge
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -58,7 +57,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `termux bridge generates offline low-ram gradle command and parses heartbeat`() {
+    fun `termux bridge generates offline low-ram command and uses Termux result bundle contract`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val bridge = TermuxBridge(context)
         val prefs = BuilderPreferences(maxHeapMb = 1536, maxWorkers = 2)
@@ -76,13 +75,9 @@ class ExampleRobolectricTest {
         assertTrue(cmd.contains("-Xmx1536m"))
         assertTrue(cmd.contains("--max-workers=2"))
 
-        val heartbeat = bridge.parseHeartbeatJson(
-            """{"jobId":7,"state":"SUCCEEDED","progress":100,"stage":"Build complete","outputApkPath":"/tmp/app.apk"}"""
-        )
-        assertNotNull(heartbeat)
-        assertEquals(7L, heartbeat?.jobId)
-        assertEquals("SUCCEEDED", heartbeat?.state)
-        assertEquals(100, heartbeat?.progress)
-        assertEquals("/tmp/app.apk", heartbeat?.outputApkPath)
+        assertEquals("result", TermuxBridge.EXTRA_RESULT_BUNDLE)
+        assertEquals("stdout", TermuxBridge.RESULT_STDOUT)
+        assertEquals("stderr", TermuxBridge.RESULT_STDERR)
+        assertEquals("exitCode", TermuxBridge.RESULT_EXIT_CODE)
     }
 }

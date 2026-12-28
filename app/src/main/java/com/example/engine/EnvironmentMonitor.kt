@@ -75,7 +75,9 @@ class EnvironmentMonitor(private val context: Context) {
             freeStorage in 1 until minFreeBytes -> EngineReadiness.LOW_STORAGE
             !termuxInstalled -> EngineReadiness.TERMUX_NOT_INSTALLED
             !runCmdGranted -> EngineReadiness.PERMISSION_REQUIRED
-            !prefs.termuxEngineConfigured -> EngineReadiness.CONFIG_INCOMPLETE
+            !prefs.termuxEngineConfigured ||
+                prefs.sharedWorkspaceUri.isBlank() ||
+                prefs.termuxExternalAppsStatus != "allowed" -> EngineReadiness.CONFIG_INCOMPLETE
             else -> EngineReadiness.READY
         }
 

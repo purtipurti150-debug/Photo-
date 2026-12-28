@@ -275,7 +275,7 @@ fun DashboardScreen(
                                     EngineReadiness.TERMUX_NOT_INSTALLED -> "Termux Build Engine इंस्टॉल नहीं है"
                                     EngineReadiness.PERMISSION_REQUIRED -> "Termux RUN_COMMAND अनुमति दें"
                                     EngineReadiness.LOW_STORAGE -> "डिवाइस स्टोरेज बहुत कम है"
-                                    else -> "Local SDK / Gradle पाथ सेटिंग पूरी करें"
+                                    else -> "Termux Setup Checker और shared build folder सेट करें"
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -302,6 +302,7 @@ fun DashboardScreen(
                 state.activeJob?.let { job ->
                     ActiveBuildCard(
                         job = job,
+                        canCancel = job.status in setOf("QUEUED", "PREPARING", "EXTRACTING", "VALIDATING"),
                         onCancel = onCancelActiveBuild,
                         onOpenLogs = { onOpenLogsForJob(job.id) }
                     )
@@ -402,6 +403,7 @@ private fun ReadinessBadge(readiness: EngineReadiness) {
 @Composable
 private fun ActiveBuildCard(
     job: BuildJobEntity,
+    canCancel: Boolean,
     onCancel: () -> Unit,
     onOpenLogs: () -> Unit
 ) {
@@ -460,13 +462,15 @@ private fun ActiveBuildCard(
                     TextButton(onClick = onOpenLogs) {
                         Text("Log देखें")
                     }
-                    OutlinedButton(
-                        onClick = onCancel,
-                        modifier = Modifier.testTag("active_build_cancel_button")
-                    ) {
-                        Icon(Icons.Rounded.Cancel, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("रद्द करें")
+                    if (canCancel) {
+                        OutlinedButton(
+                            onClick = onCancel,
+                            modifier = Modifier.testTag("active_build_cancel_button")
+                        ) {
+                            Icon(Icons.Rounded.Cancel, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("रद्द करें")
+                        }
                     }
                 }
             }

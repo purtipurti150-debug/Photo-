@@ -60,7 +60,9 @@ fun SettingsScreen(
     onCopySetupScript: () -> Unit,
     onExportSetupScript: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
-    onRequestTermuxPermission: () -> Unit
+    onRequestTermuxPermission: () -> Unit,
+    onChooseSharedWorkspace: () -> Unit,
+    onCheckTermuxSetup: () -> Unit
 ) {
     val prefs = state.preferences
     val metrics = state.transient.deviceMetrics
@@ -127,6 +129,30 @@ fun SettingsScreen(
                         granted = metrics?.runCommandPermissionGranted == true,
                         onRequest = onRequestTermuxPermission
                     )
+                    Text(
+                        text = when (prefs.termuxExternalAppsStatus) {
+                            "allowed" -> "Termux allow-external-apps: सक्षम"
+                            "blocked" -> "Termux allow-external-apps: बंद / जाँच नहीं हो सकी"
+                            "checking" -> "Termux configuration जाँची जा रही है..."
+                            else -> "Termux allow-external-apps configuration अभी जाँची नहीं गई।"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (prefs.termuxExternalAppsStatus == "allowed") {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                    OutlinedButton(onClick = onCheckTermuxSetup, modifier = Modifier.fillMaxWidth()) {
+                        Text("Termux Setup Checker चलाएं")
+                    }
+                    if (prefs.termuxExternalAppsStatus != "allowed") {
+                        Text(
+                            text = "Termux खोलकर ~/.termux/termux.properties में allow-external-apps=true जोड़ें, फिर termux-reload-settings चलाएं। यह ऐप Termux की अनुमति अपने-आप चालू नहीं करेगा।",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
                     PermissionRow(
                         label = "Build Progress Notifications",
                         granted = metrics?.notificationPermissionGranted == true,
@@ -191,6 +217,19 @@ fun SettingsScreen(
                         singleLine = true,
                         textStyle = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                         modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(
+                        onClick = onChooseSharedWorkspace,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Termux shared build folder चुनें")
+                    }
+                    Text(
+                        text = prefs.sharedWorkspaceUri.ifBlank {
+                            "अभी folder नहीं चुना। Internal shared storage चुनें; Termux में termux-setup-storage चलाकर storage access दें।"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     Text("न्यूनतम खाली स्टोरेज सीमा: ${minSpaceMb.toInt()} MB", style = MaterialTheme.typography.bodySmall)

@@ -75,6 +75,11 @@ class BuilderRepository(
     fun deviceMetricsSnapshot(prefs: BuilderPreferences): DeviceMetrics =
         envMonitor.snapshot(prefs)
 
+    fun dispatchTermuxSetupCheck(requestCode: Int) =
+        termuxBridge.dispatchSetupCheck(
+            termuxBridge.createSetupCheckPendingIntent(context, requestCode)
+        )
+
     fun storageBreakdown(): StorageBreakdown =
         storageCleaner.computeBreakdown()
 
@@ -84,6 +89,9 @@ class BuilderRepository(
     suspend fun recoverInterruptedBuildsOnStartup() = withContext(Dispatchers.IO) {
         val staleJobs = runCatching { db.buildJobDao().getInProgressJobs() }.getOrDefault(emptyList())
         for (job in staleJobs) {
+            if (job.status == BuildStatus.DISPATCHED_TO_TERMUX.name) {
+                continue
+            }
             val isWorkActive = job.workRequestId?.let { idStr ->
                 runCatching {
                     val uuid = java.util.UUID.fromString(idStr)
@@ -293,6 +301,13 @@ class BuilderRepository(
                     IllegalStateException("एक समय में केवल एक ही Build चल सकता है (Low-RAM सुरक्षा)। पहले सक्रिय Build पूर्ण या रद्द करें।")
                 )
             }
+            val activeWork = workManager.getWorkInfosForUniqueWork(BuildWorker.UNIQUE_WORK_NAME).get()
+                .any { !it.state.isFinished }
+            if (activeWork) {
+                return@withContext Result.failure(
+                    IllegalStateException("WorkManager में पिछला build अभी सक्रिय है; दूसरा build नहीं जोड़ा गया।")
+                )
+            }
 
             val prefs = preferencesStore.preferencesFlow.first()
             val metrics = envMonitor.snapshot(prefs)
@@ -347,7 +362,18 @@ class BuilderRepository(
     }
 
     suspend fun cancelActiveBuild(job: BuildJobEntity) = withContext(Dispatchers.IO) {
-        workManager.cancelUniqueWork(BuildWorker.UNIQUE_WORK_NAME)
+        if (job.status !in setOf(
+                BuildStatus.QUEUED.name,
+                BuildStatus.PREPARING.name,
+                BuildStatus.EXTRACTING.name,
+                BuildStatus.VALIDATING.name
+            )
+        ) {
+            throw IllegalStateException("Termux command शुरू होने के बाद WorkManager उसे cancel नहीं कर सकता।")
+        }
+        val requestId = job.workRequestId?.let { runCatching { java.util.UUID.fromString(it) }.getOrNull() }
+            ?: throw IllegalStateException("इस build का WorkManager request ID उपलब्ध नहीं है।")
+        workManager.cancelWorkById(requestId)
         db.buildJobDao().updateStatus(
             jobId = job.id,
             status = BuildStatus.CANCELLED.name,
@@ -364,41 +390,6 @@ class BuilderRepository(
                 message = "Build WorkManager से रद्द किया गया।"
             )
         )
-    }
-
-    suspend fun importStatusJson(rawJson: String): String = withContext(Dispatchers.IO) {
-        val heartbeat = termuxBridge.parseHeartbeatJson(rawJson)
-            ?: return@withContext "अमान्य Termux status JSON।"
-        val job = db.buildJobDao().getById(heartbeat.jobId)
-            ?: return@withContext "Build Job #${heartbeat.jobId} डेटाबेस में नहीं मिला।"
-
-        val mappedStatus = when (heartbeat.state.uppercase()) {
-            "SUCCEEDED" -> BuildStatus.SUCCEEDED
-            "FAILED" -> BuildStatus.FAILED
-            "CANCELLED" -> BuildStatus.CANCELLED
-            else -> BuildStatus.RUNNING
-        }
-        val finished = mappedStatus in setOf(BuildStatus.SUCCEEDED, BuildStatus.FAILED, BuildStatus.CANCELLED)
-
-        db.buildJobDao().update(
-            job.copy(
-                status = mappedStatus.name,
-                progressPercent = heartbeat.progress,
-                currentStage = heartbeat.stage.ifBlank { mappedStatus.name },
-                outputApkPath = heartbeat.outputApkPath ?: job.outputApkPath,
-                errorSummary = heartbeat.errorSummary,
-                finishedAt = if (finished) System.currentTimeMillis() else null
-            )
-        )
-        db.buildLogDao().insert(
-            BuildLogEntity(
-                buildJobId = job.id,
-                level = if (mappedStatus == BuildStatus.FAILED) LogLevel.ERROR.name else LogLevel.INFO.name,
-                tag = "TERMUX_SYNC",
-                message = "Status अपडेट: ${mappedStatus.name} (${heartbeat.progress}%) — ${heartbeat.stage}"
-            )
-        )
-        "Job #${job.id} अपडेट किया गया: ${mappedStatus.name}"
     }
 
     suspend fun exportLogsToUri(jobId: Long?, targetUri: Uri): Result<Int> = withContext(Dispatchers.IO) {

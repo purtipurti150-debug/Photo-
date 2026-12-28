@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -41,6 +42,23 @@ class MainActivity : ComponentActivity() {
             ) { uri ->
                 if (uri != null) {
                     viewModel.importZip(uri)
+                }
+            }
+
+            val sharedWorkspacePicker = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocumentTree()
+            ) { uri ->
+                if (uri != null) {
+                    try {
+                        contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        )
+                        viewModel.updatePreferences { it.copy(sharedWorkspaceUri = uri.toString()) }
+                        viewModel.showMessage("Termux shared build folder सेव हुआ।")
+                    } catch (e: Exception) {
+                        viewModel.showMessage("Folder permission सेव नहीं हुई: ${e.message ?: e.javaClass.simpleName}")
+                    }
                 }
             }
 
@@ -144,6 +162,9 @@ class MainActivity : ComponentActivity() {
                     },
                     onRequestTermuxPermission = {
                         termuxPermLauncher.launch(EnvironmentMonitor.TERMUX_RUN_PERMISSION)
+                    },
+                    onChooseSharedWorkspace = {
+                        sharedWorkspacePicker.launch(null)
                     }
                 )
             }

@@ -126,7 +126,7 @@ fun FirstTimeSetupDialog(
                     icon = Icons.Rounded.Terminal,
                     title = "1. Termux Build Engine",
                     detail = if (termuxInstalled) {
-                        "इंस्टॉल पाया गया! ~/.termux/termux.properties में allow-external-apps=true चालू करें।"
+                        "इंस्टॉल पाया गया। Settings में Setup Checker चलाएं; बंद होने पर Termux में ~/.termux/termux.properties में allow-external-apps=true जोड़कर termux-reload-settings चलाएं।"
                     } else {
                         "अभी इंस्टॉल नहीं है। Termux (F-Droid / GitHub) इंस्टॉल करें और नीचे दी setup script चलाएं।"
                     },

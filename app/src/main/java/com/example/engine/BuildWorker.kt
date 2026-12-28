@@ -48,6 +48,7 @@ class BuildWorker(
     private val envMonitor = EnvironmentMonitor(appContext)
     private val inspector = ProjectInspector()
     private val termuxBridge = TermuxBridge(appContext)
+    private val sharedWorkspace = SharedProjectWorkspace(appContext)
 
     override suspend fun doWork(): Result {
         val jobId = inputData.getLong(KEY_JOB_ID, -1L)
@@ -121,6 +122,26 @@ class BuildWorker(
             }
 
             val rootDir = File(project.detectedRootPath)
+            val extractedDir = project.extractedPath?.let(::File)
+            val originalZip = project.localZipBackupPath?.let(::File)
+            val pathsAreRelated = runCatching {
+                val rootPath = rootDir.canonicalPath
+                val extractedPath = extractedDir?.canonicalPath ?: return@runCatching false
+                rootPath == extractedPath || rootPath.startsWith(extractedPath + File.separator)
+            }.getOrDefault(false)
+            val originalZipIsValid = runCatching {
+                originalZip?.let { java.util.zip.ZipFile(it).use { zip -> zip.entries().hasMoreElements() } } == true
+            }.getOrDefault(false)
+            if (extractedDir == null || originalZip == null || !originalZip.isFile ||
+                (project.zipSizeBytes > 0 && originalZip.length() != project.zipSizeBytes) ||
+                !rootDir.isDirectory ||
+                !pathsAreRelated ||
+                !originalZipIsValid
+            ) {
+                val msg = "मूल ZIP बैकअप, उसका आकार या extracted Project Path सत्यापित नहीं हुआ; build शुरू नहीं किया।"
+                failJob(jobId, msg)
+                return Result.failure(workDataOf(KEY_STAGE to msg))
+            }
             val inspection = inspector.inspect(rootDir, prefs.gradleHomePath)
             if (!inspection.isValidAndroidGradleProject) {
                 val errDetail = inspection.validationErrors.joinToString("; ")
@@ -156,7 +177,7 @@ class BuildWorker(
                 return Result.failure()
             }
 
-            updateProgress(jobId, BuildStatus.RUNNING, 55, "Termux Build Script तैयार हो रही है...")
+            updateProgress(jobId, BuildStatus.RUNNING, 55, "Termux build की तैयारी...")
             val signingInput = if (buildType == BuildTypeOption.RELEASE && signingUri.isNotBlank()) {
                 SigningInput(
                     keystorePathOrUri = signingUri,
@@ -184,79 +205,83 @@ class BuildWorker(
                 )
             }
 
-            // Generate build script regardless of Termux presence so user can inspect/export/run manually
-            val scriptContent = termuxBridge.generateBuildScript(
-                jobId = jobId,
-                projectDirPath = project.detectedRootPath,
-                prefs = prefs,
-                buildType = buildType,
-                flavor = flavor,
-                offlineMode = offlineMode,
-                lowRamProfile = lowRam,
-                signing = signingInput
-            )
-            val scriptFile = termuxBridge.writeScriptToAppFiles(jobId, scriptContent)
-            log(jobId, LogLevel.INFO, "SCRIPT", "Build script जनरेट हुई: ${scriptFile.name}")
-
-            // Honest sandbox check: do NOT fake APK compilation!
             if (!metrics.termuxInstalled) {
-                val msg = "Termux इंस्टॉल नहीं है। Android sandbox बिना JDK 17, Android SDK, Gradle और offline cache के APK compile नहीं कर सकता। Build script (${scriptFile.name}) तैयार कर दी गई है — Settings > Setup गाइड देखें।"
+                val msg = "Termux इंस्टॉल नहीं है। इस Android sandbox में Gradle/SDK उपलब्ध नहीं हैं; Settings > Setup गाइड देखें।"
                 log(jobId, LogLevel.WARN, "TERMUX", msg)
                 failJob(jobId, msg)
                 return Result.failure(workDataOf(KEY_STAGE to msg))
             }
 
             if (!metrics.runCommandPermissionGranted) {
-                val msg = "Termux RUN_COMMAND अनुमति अभी नहीं दी गई है। कृपया अनुमति दें या Build script को कॉपी/एक्सपोर्ट कर Termux में चलाएं।"
+                val msg = "Termux RUN_COMMAND अनुमति अभी नहीं दी गई है। Settings में Termux permission दें।"
                 log(jobId, LogLevel.WARN, "PERM", msg)
                 failJob(jobId, msg)
                 return Result.failure(workDataOf(KEY_STAGE to msg))
             }
 
-            updateProgress(jobId, BuildStatus.RUNNING, 75, "Termux Build Engine को भेज रहे हैं...")
+            if (prefs.sharedWorkspaceUri.isBlank()) {
+                val msg = "Termux shared workspace नहीं चुना है। Settings में Internal shared storage का folder चुनें।"
+                failJob(jobId, msg)
+                return Result.failure(workDataOf(KEY_STAGE to msg))
+            }
+
+            if (prefs.termuxExternalAppsStatus != "allowed") {
+                val msg = "Termux Setup Checker ने allow-external-apps=true की पुष्टि नहीं की। Settings में checker चलाएं और जरूरत हो तो निर्देश पूरे करें।"
+                failJob(jobId, msg)
+                return Result.failure(workDataOf(KEY_STAGE to msg))
+            }
+
+            updateProgress(jobId, BuildStatus.PREPARING, 60, "Project को Termux shared workspace में कॉपी कर रहे हैं...")
+            val staged = sharedWorkspace.stageProject(
+                treeUri = android.net.Uri.parse(prefs.sharedWorkspaceUri),
+                project = project,
+                jobId = jobId
+            )
+            log(jobId, LogLevel.INFO, "STAGING", "Original ZIP और extracted files सुरक्षित हैं। Build copy: ${staged.projectPath}")
+            if (isStopped) {
+                cancelJob(jobId, "Shared workspace copy के बाद, Termux dispatch से पहले build रोक दिया गया।")
+                return Result.failure()
+            }
+
+            updateProgress(jobId, BuildStatus.DISPATCHED_TO_TERMUX, 75, "Termux Build Engine को भेज रहे हैं...")
+            val beforeDispatch = db.buildJobDao().getById(jobId) ?: existingJob
+            db.buildJobDao().update(
+                beforeDispatch.copy(
+                    termuxProjectPath = staged.projectPath,
+                    currentStage = "Termux build चल रहा है; exit code और APK verification प्रतीक्षित",
+                    progressPercent = 75
+                )
+            )
+
             val dispatch = termuxBridge.dispatchToTermux(
                 jobId = jobId,
-                projectDirPath = project.detectedRootPath,
                 prefs = prefs,
                 buildType = buildType,
                 flavor = flavor,
                 offlineMode = offlineMode,
                 lowRamProfile = lowRam,
-                signing = signingInput
+                signing = signingInput,
+                stagedProjectPath = staged.projectPath,
+                compileSdk = project.compileSdk,
+                resultPendingIntent = termuxBridge.createBuildResultPendingIntent(applicationContext, jobId)
             )
 
             log(
                 jobId,
-                if (dispatch.dispatched) LogLevel.SUCCESS else LogLevel.WARN,
+                if (dispatch.dispatched) LogLevel.INFO else LogLevel.ERROR,
                 "TERMUX",
                 dispatch.message
             )
 
-            val updatedJob = db.buildJobDao().getById(jobId)
-            if (updatedJob != null) {
-                db.buildJobDao().update(
-                    updatedJob.copy(
-                        gradleCommand = dispatch.commandPreview,
-                        status = if (dispatch.dispatched) BuildStatus.DISPATCHED_TO_TERMUX.name else BuildStatus.FAILED.name,
-                        progressPercent = if (dispatch.dispatched) 85 else 100,
-                        currentStage = if (dispatch.dispatched) {
-                            "Termux में निष्पादन के लिए भेजा गया"
-                        } else {
-                            "स्क्रिप्ट तैयार — मैनुअल Termux निष्पादन आवश्यक"
-                        },
-                        errorSummary = if (dispatch.dispatched) null else dispatch.message,
-                        finishedAt = if (dispatch.dispatched) null else System.currentTimeMillis()
-                    )
-                )
+            if (dispatch.dispatched) {
+                // The receiver owns terminal state; don't overwrite a fast Termux callback here.
+                log(jobId, LogLevel.INFO, "TERMUX", "RUN_COMMAND accepted; awaiting its exit result.")
+            } else {
+                failJob(jobId, dispatch.message)
             }
 
             return if (dispatch.dispatched) {
-                Result.success(
-                    workDataOf(
-                        KEY_PROGRESS to 85,
-                        KEY_STAGE to "Termux को भेजा गया"
-                    )
-                )
+                Result.success(workDataOf(KEY_PROGRESS to 80, KEY_STAGE to "Termux build चल रहा है"))
             } else {
                 Result.failure(workDataOf(KEY_STAGE to dispatch.message))
             }

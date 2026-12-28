@@ -3,23 +3,30 @@ package com.example
 import com.example.data.local.BuildTypeOption
 import com.example.data.local.BuilderPreferences
 import com.example.engine.FormatUtils
+import com.example.engine.BuildArtifactValidator
 import com.example.engine.ProjectInspector
 import com.example.engine.SafeZipExtractor
 import com.example.engine.TermuxBridge
 import com.example.engine.ZipLimits
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import org.robolectric.RobolectricTestRunner
+import androidx.test.core.app.ApplicationProvider
+import android.content.Context
 
+@RunWith(RobolectricTestRunner::class)
 class BuildEngineUnitTest {
 
     @get:Rule
@@ -113,6 +120,72 @@ class BuildEngineUnitTest {
         assertTrue(task == "assembleFreeRelease")
         assertTrue(prefs.maxHeapMb == 1536)
         assertEquals(BuildTypeOption.RELEASE.name, "RELEASE")
+    }
+
+    @Test
+    fun `termux script checks offline dependencies before build and verifies apk output`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val bridge = TermuxBridge(context)
+        val script = bridge
+            .generateBuildScript(
+                jobId = 7L,
+                projectDirPath = "/storage/emulated/0/Builds/My Project",
+                compileSdk = "36",
+                prefs = BuilderPreferences(),
+                buildType = BuildTypeOption.DEBUG,
+                flavor = "",
+                offlineMode = true,
+                lowRamProfile = true,
+                signing = null
+            )
+
+        assertTrue(script.contains("VJ_BUILD_STAGE: offline dependency and SDK preflight"))
+        assertTrue(script.indexOf("gradle --offline") < script.indexOf("VJ_BUILD_STAGE: Gradle assembleDebug"))
+        assertTrue(script.contains("VJ_APK_PATH="))
+        assertTrue(script.contains("VJ_APK_SIZE="))
+        assertTrue(script.contains("unzip -t"))
+        assertTrue(script.contains("AndroidManifest.xml"))
+        assertTrue(script.indexOf("unzip -t") < script.indexOf("VJ_BUILD_STATUS=SUCCEEDED"))
+
+        val intent = bridge.createRunCommandIntent(
+            script = script,
+            workingDirectory = "/storage/emulated/0/Builds/VijenderBuild_7",
+            resultDirectory = "/storage/emulated/0/Builds/VijenderBuild_7",
+            resultFilesSuffix = "_7",
+            resultPendingIntent = bridge.createBuildResultPendingIntent(context, 7L)
+        )
+        assertEquals(TermuxBridge.ACTION_RUN_COMMAND, intent.action)
+        assertEquals(TermuxBridge.TERMUX_PACKAGE, intent.component?.packageName)
+        assertEquals(TermuxBridge.TERMUX_SERVICE_CLASS, intent.component?.className)
+        assertEquals("/data/data/com.termux/files/usr/bin/bash", intent.getStringExtra(TermuxBridge.EXTRA_COMMAND_PATH))
+        assertArrayEquals(arrayOf("-s"), intent.getStringArrayExtra(TermuxBridge.EXTRA_ARGUMENTS))
+        assertEquals(script, intent.getStringExtra(TermuxBridge.EXTRA_STDIN))
+        assertEquals("/storage/emulated/0/Builds/VijenderBuild_7", intent.getStringExtra(TermuxBridge.EXTRA_WORKDIR))
+        assertEquals("/storage/emulated/0/Builds/VijenderBuild_7", intent.getStringExtra(TermuxBridge.EXTRA_RESULT_DIRECTORY))
+        assertEquals("_7", intent.getStringExtra(TermuxBridge.EXTRA_RESULT_FILES_SUFFIX))
+        assertTrue(intent.getBooleanExtra(TermuxBridge.EXTRA_BACKGROUND, false))
+    }
+
+    @Test
+    fun `apk validator requires nonempty valid apk at this projects output path and matching size`() {
+        val project = tempFolder.newFolder("verified_project")
+        val apk = File(project, "app/build/outputs/apk/debug/app-debug.apk")
+        apk.parentFile?.mkdirs()
+        val bytes = createZip(mapOf("AndroidManifest.xml" to "manifest"))
+        apk.writeBytes(bytes)
+
+        assertEquals(
+            null,
+            BuildArtifactValidator.validate(apk, project.absolutePath, apk.absolutePath, bytes.size.toLong())
+        )
+        assertTrue(
+            BuildArtifactValidator.validate(apk, project.absolutePath, apk.absolutePath, bytes.size.toLong() + 1)
+                ?.contains("आकार सत्यापन") == true
+        )
+        assertTrue(
+            BuildArtifactValidator.validate(apk, project.absolutePath, File(project, "unrelated.apk").absolutePath, bytes.size.toLong())
+                ?.contains("build/outputs/apk") == true
+        )
     }
 
     private fun createZip(files: Map<String, String>): ByteArray {

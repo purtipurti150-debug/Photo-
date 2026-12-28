@@ -22,10 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -33,14 +30,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,12 +57,8 @@ fun LogsScreen(
     onSelectJob: (Long?) -> Unit,
     onSetFilter: (String) -> Unit,
     onCopyLogs: (String) -> Unit,
-    onExportLogs: () -> Unit,
-    onSyncHeartbeatJson: (String) -> Unit
+    onExportLogs: () -> Unit
 ) {
-    var showSyncDialog by remember { mutableStateOf(false) }
-    var heartbeatInput by remember { mutableStateOf("") }
-
     val filteredLogs = remember(state.logs, state.transient.logFilter) {
         if (state.transient.logFilter == "ALL") state.logs
         else state.logs.filter { it.level.equals(state.transient.logFilter, ignoreCase = true) }
@@ -92,12 +80,6 @@ fun LogsScreen(
             subtitle = state.selectedLogJob?.let { "Job #${it.id} • ${it.projectName}" } ?: "सभी हालिया लॉग्स",
             trailing = {
                 Row {
-                    IconButton(
-                        onClick = { showSyncDialog = true },
-                        modifier = Modifier.testTag("logs_sync_termux_button")
-                    ) {
-                        Icon(Icons.Rounded.Sync, contentDescription = "Termux status sync करें")
-                    }
                     IconButton(
                         onClick = { onCopyLogs(logsPlainText) },
                         modifier = Modifier.testTag("logs_copy_button")
@@ -211,43 +193,6 @@ fun LogsScreen(
         }
     }
 
-    if (showSyncDialog) {
-        AlertDialog(
-            onDismissRequest = { showSyncDialog = false },
-            title = { Text("Termux Status Recovery / Sync") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Termux द्वारा बनाई गई ~/vijender_status_<jobId>.json फाइल का JSON पेस्ट करें:",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    OutlinedTextField(
-                        value = heartbeatInput,
-                        onValueChange = { heartbeatInput = it },
-                        placeholder = { Text("{\"jobId\":1,\"state\":\"SUCCEEDED\",\"progress\":100,\"stage\":\"Done\"}") },
-                        minLines = 3,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onSyncHeartbeatJson(heartbeatInput.trim())
-                        heartbeatInput = ""
-                        showSyncDialog = false
-                    }
-                ) {
-                    Text("सिंक करें")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSyncDialog = false }) {
-                    Text(stringResource(R.string.action_close))
-                }
-            }
-        )
-    }
 }
 
 @Composable

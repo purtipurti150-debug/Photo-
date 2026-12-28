@@ -87,6 +87,7 @@ data class BuildJobEntity(
     val currentStage: String = "",
     val errorSummary: String? = null,
     val gradleCommand: String = "",
+    val termuxProjectPath: String? = null,
     val outputApkPath: String? = null,
     val outputApkUriString: String? = null,
     val outputApkSizeBytes: Long = 0L,

@@ -39,7 +39,7 @@ interface BuildJobDao {
     @Query("SELECT * FROM build_jobs WHERE status IN ('QUEUED', 'PREPARING', 'EXTRACTING', 'VALIDATING', 'RUNNING', 'DISPATCHED_TO_TERMUX') ORDER BY createdAt DESC LIMIT 1")
     fun observeActiveJob(): Flow<BuildJobEntity?>
 
-    @Query("SELECT * FROM build_jobs WHERE status IN ('QUEUED', 'PREPARING', 'EXTRACTING', 'VALIDATING', 'RUNNING')")
+    @Query("SELECT * FROM build_jobs WHERE status IN ('QUEUED', 'PREPARING', 'EXTRACTING', 'VALIDATING', 'RUNNING', 'DISPATCHED_TO_TERMUX')")
     suspend fun getInProgressJobs(): List<BuildJobEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

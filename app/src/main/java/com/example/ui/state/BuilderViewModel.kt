@@ -12,6 +12,7 @@ import com.example.data.local.ProjectEntity
 import com.example.data.repository.BuilderRepository
 import com.example.engine.CleanupReport
 import com.example.engine.DeviceMetrics
+import com.example.engine.EngineReadiness
 import com.example.engine.SecurityWarning
 import com.example.engine.StorageBreakdown
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,11 +21,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 
 data class TransientUiState(
     val selectedProjectId: Long? = null,
@@ -90,8 +93,19 @@ class BuilderViewModel(
         repository.activeJobFlow,
         combine(selectedLogsFlow, transientFlow) { logs, transient -> logs to transient }
     ) { prefs, projects, jobs, activeJob, (logs, transient) ->
+        val metrics = transient.deviceMetrics ?: repository.deviceMetricsSnapshot(prefs)
+        val minFreeBytes = prefs.minFreeSpaceMb.toLong() * 1024L * 1024L
+        val readiness = when {
+            metrics.freeStorageBytes in 1 until minFreeBytes -> EngineReadiness.LOW_STORAGE
+            !metrics.termuxInstalled -> EngineReadiness.TERMUX_NOT_INSTALLED
+            !metrics.runCommandPermissionGranted -> EngineReadiness.PERMISSION_REQUIRED
+            !prefs.termuxEngineConfigured ||
+                prefs.sharedWorkspaceUri.isBlank() ||
+                prefs.termuxExternalAppsStatus != "allowed" -> EngineReadiness.CONFIG_INCOMPLETE
+            else -> EngineReadiness.READY
+        }
         val updatedTransient = transient.copy(
-            deviceMetrics = transient.deviceMetrics ?: repository.deviceMetricsSnapshot(prefs),
+            deviceMetrics = metrics.copy(readiness = readiness),
             storageBreakdown = transient.storageBreakdown ?: repository.storageBreakdown(),
             showOnboarding = if (!prefs.setupCompleted && transient.deviceMetrics == null) true else transient.showOnboarding
         )
@@ -319,8 +333,9 @@ class BuilderViewModel(
     fun cancelActiveBuild() {
         val job = uiState.value.activeJob ?: return
         viewModelScope.launch {
-            repository.cancelActiveBuild(job)
-            showMessage("Build #${job.id} रद्द किया गया।")
+            runCatching { repository.cancelActiveBuild(job) }
+                .onSuccess { showMessage("Build #${job.id} रद्द किया गया।") }
+                .onFailure { showMessage(it.message ?: "Build रद्द नहीं हो सका।") }
         }
     }
 
@@ -330,13 +345,6 @@ class BuilderViewModel(
 
     fun setLogFilter(filter: String) {
         transientFlow.update { it.copy(logFilter = filter) }
-    }
-
-    fun syncTermuxHeartbeatJson(rawJson: String) {
-        viewModelScope.launch {
-            val msg = repository.importStatusJson(rawJson)
-            showMessage(msg)
-        }
     }
 
     fun exportLogs(targetUri: Uri) {
@@ -372,6 +380,7 @@ class BuilderViewModel(
         val script = repository.termuxBridge.generateBuildScript(
             jobId = state.activeJob?.id ?: System.currentTimeMillis() % 100_000,
             projectDirPath = project.detectedRootPath ?: "",
+            compileSdk = project.compileSdk,
             prefs = state.preferences,
             buildType = state.transient.buildType,
             flavor = state.transient.selectedFlavor,
@@ -424,6 +433,25 @@ class BuilderViewModel(
                     deviceMetrics = repository.deviceMetricsSnapshot(transform(updated)),
                     snackbarMessage = "सेटिंग्स सेव हो गईं।"
                 )
+            }
+        }
+    }
+
+    fun checkTermuxExternalApps() {
+        viewModelScope.launch {
+            repository.preferencesStore.update { it.copy(termuxExternalAppsStatus = "checking") }
+            val requestCode = (System.currentTimeMillis() % Int.MAX_VALUE).toInt()
+            val result = repository.dispatchTermuxSetupCheck(requestCode)
+            if (!result.dispatched) {
+                repository.preferencesStore.update { it.copy(termuxExternalAppsStatus = "blocked") }
+            }
+            showMessage(result.message)
+            if (result.dispatched) {
+                delay(15_000)
+                if (repository.preferencesFlow.first().termuxExternalAppsStatus == "checking") {
+                    repository.preferencesStore.update { it.copy(termuxExternalAppsStatus = "blocked") }
+                    showMessage("Termux से setup result नहीं मिला। allow-external-apps=true और RUN_COMMAND अनुमति जाँचें।")
+                }
             }
         }
     }

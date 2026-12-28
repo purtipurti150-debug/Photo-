@@ -38,6 +38,10 @@
             </intent-filter>
         </activity>
 
+        <receiver
+            android:name=".engine.TermuxResultReceiver"
+            android:exported="false" />
+
         <!-- Ensure WorkManager SystemForegroundService declares explicit dataSync type for Android 14/15 -->
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"

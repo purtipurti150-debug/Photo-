@@ -80,7 +80,8 @@ fun VijenderBuilderShell(
     onExportBuildScriptClick: () -> Unit,
     onCopyText: (String, String) -> Unit,
     onRequestNotificationPermission: () -> Unit,
-    onRequestTermuxPermission: () -> Unit
+    onRequestTermuxPermission: () -> Unit,
+    onChooseSharedWorkspace: () -> Unit
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -237,8 +238,7 @@ fun VijenderBuilderShell(
                             onSelectJob = { viewModel.selectLogJob(it) },
                             onSetFilter = { viewModel.setLogFilter(it) },
                             onCopyLogs = { text -> onCopyText(text, "Build logs कॉपी हो गए") },
-                            onExportLogs = onExportLogsClick,
-                            onSyncHeartbeatJson = { viewModel.syncTermuxHeartbeatJson(it) }
+                            onExportLogs = onExportLogsClick
                         )
                     }
                     composable(AppRoute.STORAGE.route) {
@@ -258,7 +258,9 @@ fun VijenderBuilderShell(
                             },
                             onExportSetupScript = onExportSetupScriptClick,
                             onRequestNotificationPermission = onRequestNotificationPermission,
-                            onRequestTermuxPermission = onRequestTermuxPermission
+                            onRequestTermuxPermission = onRequestTermuxPermission,
+                            onChooseSharedWorkspace = onChooseSharedWorkspace,
+                            onCheckTermuxSetup = { viewModel.checkTermuxExternalApps() }
                         )
                     }
                 }
