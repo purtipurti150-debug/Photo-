@@ -1,0 +1,6 @@
+{
+  "name": "Vijender APK Builder",
+  "description": "Offline-first ZIP-to-APK Android build workbench with Termux engine integration, Zip-Slip protection, Gradle inspection, and Hindi-first UI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,51 @@
+<resources>
+    <string name="app_name">Vijender APK Builder</string>
+
+    <!-- Navigation -->
+    <string name="nav_dashboard">डैशबोर्ड</string>
+    <string name="nav_projects">प्रोजेक्ट्स</string>
+    <string name="nav_build">बिल्ड</string>
+    <string name="nav_logs">लॉग्स</string>
+    <string name="nav_storage">स्टोरेज</string>
+    <string name="nav_settings">सेटिंग्स</string>
+
+    <!-- Common -->
+    <string name="action_import_zip">ZIP इंपोर्ट करें</string>
+    <string name="action_start_build">Build शुरू करें</string>
+    <string name="action_cancel_build">Build रद्द करें</string>
+    <string name="action_export_apk">APK एक्सपोर्ट करें</string>
+    <string name="action_export_logs">Log एक्सपोर्ट करें</string>
+    <string name="action_copy_logs">Log कॉपी करें</string>
+    <string name="action_cleanup">Temp फाइलें साफ करें</string>
+    <string name="action_setup_guide">Setup गाइड</string>
+    <string name="action_save">सेव करें</string>
+    <string name="action_close">बंद करें</string>
+    <string name="action_delete">हटाएं</string>
+    <string name="action_retry">पुनः प्रयास करें</string>
+    <string name="action_inspect">जाँच करें</string>
+    <string name="action_done">पूर्ण</string>
+
+    <!-- Dashboard -->
+    <string name="brand_header">VIJENDER APK BUILDER</string>
+    <string name="brand_subtitle">ऑफलाइन-फर्स्ट लोकल Build Engine</string>
+    <string name="engine_status_title">Build Engine स्थिति</string>
+    <string name="engine_ready">Termux Engine तैयार</string>
+    <string name="engine_missing">Termux इंस्टॉल नहीं है</string>
+    <string name="engine_permission_needed">RUN_COMMAND अनुमति आवश्यक</string>
+    <string name="engine_config_needed">SDK / Gradle पाथ सेट करें</string>
+    <string name="recent_builds_title">हालिया Build इतिहास</string>
+    <string name="no_builds_yet">अभी कोई Build रिकॉर्ड नहीं है।</string>
+    <string name="active_build_title">सक्रिय Build प्रगति</string>
+
+    <!-- Content descriptions -->
+    <string name="cd_app_logo">Vijender APK Builder लोगो</string>
+    <string name="cd_hero_illustration">ZIP से APK build pipeline चित्र</string>
+    <string name="cd_storage_icon">स्टोरेज स्थिति आइकन</string>
+    <string name="cd_ram_icon">RAM मेमोरी आइकन</string>
+    <string name="cd_engine_icon">Build engine स्थिति आइकन</string>
+    <string name="cd_security_warning">सुरक्षा चेतावनी आइकन</string>
+    <string name="cd_export_apk">APK एक्सपोर्ट करें</string>
+    <string name="cd_delete_item">रिकॉर्ड हटाएं</string>
+    <string name="cd_copy_script">स्क्रिप्ट कॉपी करें</string>
+    <string name="cd_clear_logs">लॉग फिल्टर साफ़ करें</string>
+</resources>
